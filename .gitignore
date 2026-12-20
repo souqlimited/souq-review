@@ -1,7 +1,10 @@
-souqreview
-dist/
-souqreview-report/
-*.out
+# Binaries and build output
+/souqreview.exe
+/dist/
+/souqreview-report/
+*.test
+
+# Local tooling
 .DS_Store
 .idea/
 .vscode/
