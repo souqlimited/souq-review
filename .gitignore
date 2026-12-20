@@ -1,0 +1,7 @@
+souqreview
+dist/
+souqreview-report/
+*.out
+.DS_Store
+.idea/
+.vscode/

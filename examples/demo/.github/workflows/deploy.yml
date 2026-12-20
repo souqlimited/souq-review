@@ -1,0 +1,15 @@
+name: Deploy
+
+on:
+  pull_request_target:
+    types: [opened, synchronize]
+
+permissions: write-all
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: some-org/deploy-action@main
+      - run: echo "Deploying ${{ github.event.pull_request.title }}"

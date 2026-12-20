@@ -1,0 +1,172 @@
+name: Souq Review
+description: AI pull request reviewer with Nigerian PII, NDPA, CBN and PCI compliance context
+inputs:
+  enabled:
+    description: Turn the review on. Disabled by default for regulated clients
+    required: false
+    default: "false"
+  provider:
+    description: "Model provider: openai or anthropic. Defaults to .souqreview.yaml, inferred from model, then openai"
+    required: false
+    default: ""
+  model:
+    description: 'Model ID (see "souqreview models"). Defaults to .souqreview.yaml, then the provider default (gpt-6.3-astra or claude-opus-5-5)'
+    required: false
+    default: ""
+  mode:
+    description: Gate mode (warn or block). Defaults to .souqreview.yaml, then warn
+    required: false
+    default: ""
+  fail-on:
+    description: Minimum severity that blocks in block mode (critical, high, medium or low)
+    required: false
+    default: ""
+  base:
+    description: Base git ref. Defaults to the pull request base commit
+    required: false
+    default: ""
+  head:
+    description: Head git ref. Defaults to HEAD
+    required: false
+    default: ""
+  config:
+    description: Path to the Souq Review config file
+    required: false
+    default: ".souqreview.yaml"
+  output:
+    description: Output directory for reports and the audit log
+    required: false
+    default: ""
+  formats:
+    description: Comma-separated report formats (md, json)
+    required: false
+    default: ""
+  exclude:
+    description: Extra comma-separated path globs to exclude
+    required: false
+    default: ""
+  max-diff-chars:
+    description: Maximum diff characters sent to the model
+    required: false
+    default: ""
+  max-file-chars:
+    description: Maximum characters per changed file sent to the model
+    required: false
+    default: ""
+  max-files:
+    description: Maximum changed files reviewed
+    required: false
+    default: ""
+  api-key:
+    description: Model API key. Exported as OPENAI_API_KEY or ANTHROPIC_API_KEY for the selected provider. You can also pass it through the provider environment variable in the job env
+    required: false
+    default: ""
+  base-url:
+    description: Optional model API base URL override for a proxy or gateway
+    required: false
+    default: ""
+  comment:
+    description: Create or update the pull request comment
+    required: false
+    default: "true"
+  summary:
+    description: Append the Markdown report to the GitHub step summary
+    required: false
+    default: "true"
+  dry-run:
+    description: Build the redacted prompt and reports without calling the model or GitHub
+    required: false
+    default: "false"
+  token:
+    description: GitHub token with pull-requests write
+    required: false
+    default: ${{ github.token }}
+runs:
+  using: composite
+  steps:
+    - name: Set up Go
+      uses: actions/setup-go@v7
+      with:
+        go-version: "1.26.x"
+        cache: false
+    - name: Run Souq Review
+      shell: bash
+      env:
+        INPUT_ENABLED: ${{ inputs.enabled }}
+        INPUT_PROVIDER: ${{ inputs.provider }}
+        INPUT_MODEL: ${{ inputs.model }}
+        INPUT_MODE: ${{ inputs.mode }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        INPUT_BASE: ${{ inputs.base }}
+        INPUT_HEAD: ${{ inputs.head }}
+        INPUT_CONFIG: ${{ inputs.config }}
+        INPUT_OUTPUT: ${{ inputs.output }}
+        INPUT_FORMATS: ${{ inputs.formats }}
+        INPUT_EXCLUDE: ${{ inputs.exclude }}
+        INPUT_MAX_DIFF_CHARS: ${{ inputs.max-diff-chars }}
+        INPUT_MAX_FILE_CHARS: ${{ inputs.max-file-chars }}
+        INPUT_MAX_FILES: ${{ inputs.max-files }}
+        INPUT_API_KEY: ${{ inputs.api-key }}
+        INPUT_BASE_URL: ${{ inputs.base-url }}
+        INPUT_COMMENT: ${{ inputs.comment }}
+        INPUT_SUMMARY: ${{ inputs.summary }}
+        INPUT_DRY_RUN: ${{ inputs.dry-run }}
+        GITHUB_TOKEN: ${{ inputs.token }}
+        INPUT_API_URL: ${{ github.api_url }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        set -euo pipefail
+        if [ "$INPUT_ENABLED" != "true" ]; then
+          echo "Souq Review is disabled by default for regulated clients. Set enabled: true and provide a model API key to run it."
+          exit 0
+        fi
+        cd "$ACTION_PATH"
+        go build -trimpath -o "$RUNNER_TEMP/souqreview" ./cmd/souqreview
+        cd "${GITHUB_WORKSPACE:-$PWD}"
+        args=(review --repo "${GITHUB_WORKSPACE:-$PWD}" --config "$INPUT_CONFIG" --api-url "$INPUT_API_URL" --repo-slug "${GITHUB_REPOSITORY:-}")
+        [ -n "${GITHUB_EVENT_PATH:-}" ] && [ -f "${GITHUB_EVENT_PATH}" ] && args+=(--event "$GITHUB_EVENT_PATH")
+        [ -n "$INPUT_PROVIDER" ] && args+=(--provider "$INPUT_PROVIDER")
+        [ -n "$INPUT_MODEL" ] && args+=(--model "$INPUT_MODEL")
+        [ -n "$INPUT_MODE" ] && args+=(--mode "$INPUT_MODE")
+        [ -n "$INPUT_FAIL_ON" ] && args+=(--fail-on "$INPUT_FAIL_ON")
+        [ -n "$INPUT_BASE" ] && args+=(--base "$INPUT_BASE")
+        [ -n "$INPUT_HEAD" ] && args+=(--head "$INPUT_HEAD")
+        [ -n "$INPUT_OUTPUT" ] && args+=(--out "$INPUT_OUTPUT")
+        [ -n "$INPUT_FORMATS" ] && args+=(--format "$INPUT_FORMATS")
+        [ -n "$INPUT_EXCLUDE" ] && args+=(--exclude "$INPUT_EXCLUDE")
+        [ -n "$INPUT_MAX_DIFF_CHARS" ] && args+=(--max-diff-chars "$INPUT_MAX_DIFF_CHARS")
+        [ -n "$INPUT_MAX_FILE_CHARS" ] && args+=(--max-file-chars "$INPUT_MAX_FILE_CHARS")
+        [ -n "$INPUT_MAX_FILES" ] && args+=(--max-files "$INPUT_MAX_FILES")
+        [ -n "$INPUT_BASE_URL" ] && args+=(--base-url "$INPUT_BASE_URL")
+        [ "$INPUT_COMMENT" = "false" ] && args+=(--no-comment)
+        [ "$INPUT_SUMMARY" = "true" ] && args+=(--summary)
+        [ "$INPUT_DRY_RUN" = "true" ] && args+=(--dry-run)
+        if [ -n "$INPUT_API_KEY" ]; then
+          provider="$INPUT_PROVIDER"
+          model="$INPUT_MODEL"
+          cfg="${INPUT_CONFIG:-.souqreview.yaml}"
+          if [ -z "$provider" ] && [ -f "$cfg" ]; then
+            provider=$(sed -n 's/^[[:space:]]*provider:[[:space:]]*\([^[:space:]#]*\).*/\1/p' "$cfg" | head -n 1)
+            provider="${provider//\"/}"
+            provider="${provider//\'/}"
+          fi
+          if [ -z "$model" ] && [ -f "$cfg" ]; then
+            model=$(sed -n 's/^[[:space:]]*model:[[:space:]]*\([^[:space:]#]*\).*/\1/p' "$cfg" | head -n 1)
+            model="${model//\"/}"
+            model="${model//\'/}"
+          fi
+          case "$provider" in
+            anthropic) export ANTHROPIC_API_KEY="$INPUT_API_KEY" ;;
+            openai) export OPENAI_API_KEY="$INPUT_API_KEY" ;;
+            *)
+              case "$model" in
+                claude*) export ANTHROPIC_API_KEY="$INPUT_API_KEY" ;;
+                *) export OPENAI_API_KEY="$INPUT_API_KEY" ;;
+              esac
+              ;;
+          esac
+        fi
+        "$RUNNER_TEMP/souqreview" "${args[@]}"
+branding:
+  icon: message-square
+  color: blue
